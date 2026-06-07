@@ -1,6 +1,9 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 
+const DRAFT_KEY = 'datav_draft'
+const AUTOSAVE_INTERVAL = 10000
+
 function genId() {
   return 'w_' + Date.now() + '_' + Math.floor(Math.random() * 1000)
 }
@@ -13,6 +16,8 @@ export const useEditorStore = defineStore('editor', () => {
   const selectedIds = ref([])
   const history = ref([])
   const historyIndex = ref(-1)
+  const autosaveTimer = ref(null)
+  const lastSavedAt = ref(null)
 
   const selectedWidgets = computed(() => widgets.value.filter(w => selectedIds.value.includes(w.id)))
   const maxZIndex = computed(() => widgets.value.length ? Math.max(...widgets.value.map(w => w.zIndex)) : 0)
@@ -133,12 +138,86 @@ export const useEditorStore = defineStore('editor', () => {
     selectedIds.value = []
   }
 
+  function saveDraft() {
+    try {
+      const data = {
+        canvasWidth: canvasWidth.value,
+        canvasHeight: canvasHeight.value,
+        widgets: widgets.value,
+        savedAt: Date.now()
+      }
+      localStorage.setItem(DRAFT_KEY, JSON.stringify(data))
+      lastSavedAt.value = data.savedAt
+      return true
+    } catch (e) {
+      console.error('保存草稿失败:', e)
+      return false
+    }
+  }
+
+  function loadDraft() {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY)
+      if (!raw) return null
+      const data = JSON.parse(raw)
+      if (!data || !Array.isArray(data.widgets)) return null
+      return data
+    } catch (e) {
+      console.error('读取草稿失败:', e)
+      return null
+    }
+  }
+
+  function clearDraft() {
+    try {
+      localStorage.removeItem(DRAFT_KEY)
+      lastSavedAt.value = null
+      return true
+    } catch (e) {
+      console.error('清除草稿失败:', e)
+      return false
+    }
+  }
+
+  function restoreFromDraft() {
+    const draft = loadDraft()
+    if (!draft) return false
+    try {
+      if (draft.canvasWidth) canvasWidth.value = draft.canvasWidth
+      if (draft.canvasHeight) canvasHeight.value = draft.canvasHeight
+      widgets.value = draft.widgets || []
+      selectedIds.value = []
+      snapshot()
+      return true
+    } catch (e) {
+      console.error('恢复草稿失败:', e)
+      return false
+    }
+  }
+
+  function startAutosave() {
+    if (autosaveTimer.value) return
+    autosaveTimer.value = setInterval(() => {
+      if (widgets.value.length > 0) {
+        saveDraft()
+      }
+    }, AUTOSAVE_INTERVAL)
+  }
+
+  function stopAutosave() {
+    if (autosaveTimer.value) {
+      clearInterval(autosaveTimer.value)
+      autosaveTimer.value = null
+    }
+  }
+
   // init snapshot
   snapshot()
 
   return {
-    canvasWidth, canvasHeight, scale, widgets, selectedIds, selectedWidgets,
+    canvasWidth, canvasHeight, scale, widgets, selectedIds, selectedWidgets, lastSavedAt,
     addWidget, updateWidget, removeWidget, selectWidget, moveBy,
-    bringToFront, sendToBack, undo, redo, exportJSON, importJSON, clearCanvas, snapshot
+    bringToFront, sendToBack, undo, redo, exportJSON, importJSON, clearCanvas, snapshot,
+    saveDraft, loadDraft, clearDraft, restoreFromDraft, startAutosave, stopAutosave
   }
 })
